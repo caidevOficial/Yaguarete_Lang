@@ -275,7 +275,7 @@ fn test_adv_cli_dual_engine_null_write_dereference_error() {
 
 #[test]
 fn test_adv_cli_colas_exact_parity() {
-    let colas_path = repo_root().join("colas.yaguarete");
+    let colas_path = repo_root().join("ejemplos_codigo").join("colas.yaguarete");
     assert!(colas_path.exists());
 
     let res_vm = run_cli_with_timeout(&["run", colas_path.to_str().unwrap(), "--engine", "vm"], Duration::from_secs(15));
@@ -288,7 +288,7 @@ fn test_adv_cli_colas_exact_parity() {
 
 #[test]
 fn test_adv_cli_semaforo_exact_parity() {
-    let semaforo_path = repo_root().join("semaforo.yaguarete");
+    let semaforo_path = repo_root().join("ejemplos_codigo").join("semaforo.yaguarete");
     assert!(semaforo_path.exists());
 
     let res_vm = run_cli_with_timeout(&["run", semaforo_path.to_str().unwrap(), "--engine", "vm"], Duration::from_secs(15));

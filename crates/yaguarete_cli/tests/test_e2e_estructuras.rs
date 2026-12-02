@@ -142,7 +142,7 @@ fn run_cli_with_timeout(args: &[&str], timeout: Duration) -> CliResult {
 
 #[test]
 fn test_e2e_colas_fifo_lifecycle_vm_engine() {
-    let colas_file = repo_root().join("colas.yaguarete");
+    let colas_file = repo_root().join("ejemplos_codigo").join("colas.yaguarete");
     assert!(colas_file.exists(), "colas.yaguarete must exist in repository root");
 
     let res = run_cli_with_timeout(
@@ -178,7 +178,7 @@ fn test_e2e_colas_fifo_lifecycle_vm_engine() {
 
 #[test]
 fn test_e2e_colas_fifo_lifecycle_ast_engine() {
-    let colas_file = repo_root().join("colas.yaguarete");
+    let colas_file = repo_root().join("ejemplos_codigo").join("colas.yaguarete");
     assert!(colas_file.exists(), "colas.yaguarete must exist in repository root");
 
     let res = run_cli_with_timeout(
@@ -374,7 +374,7 @@ fn test_e2e_semaforo_avenue_simulation_scenario() {
 
 #[test]
 fn test_e2e_semaforo_root_script_execution() {
-    let semaforo_file = repo_root().join("semaforo.yaguarete");
+    let semaforo_file = repo_root().join("ejemplos_codigo").join("semaforo.yaguarete");
     assert!(semaforo_file.exists(), "semaforo.yaguarete must exist in repository root");
 
     for engine in ["vm", "ast"] {
@@ -387,20 +387,20 @@ fn test_e2e_semaforo_root_script_execution() {
         assert!(res.success, "semaforo.yaguarete on engine {} failed: {}", engine, res.stderr);
         assert_eq!(res.exit_code, Some(0), "semaforo.yaguarete did not exit with code 0 on engine {}", engine);
         assert!(
-            res.stdout.contains("Auto agregado: AUTO{numero_auto: 2, proximo_auto: NULO}"),
-            "semaforo.yaguarete on engine {} missing auto 2 addition: {}",
+            res.stdout.contains("Avenida 1 | Semaforo: rojo | Autos: 3"),
+            "semaforo.yaguarete on engine {} missing Avenida 1 full state: {}",
             engine,
             res.stdout
         );
         assert!(
-            res.stdout.contains("Auto agregado: AUTO{numero_auto: 3, proximo_auto: NULO}"),
-            "semaforo.yaguarete on engine {} missing auto 3 addition: {}",
+            res.stdout.contains("Avenida 1 | Semaforo: verde | Autos: 0"),
+            "semaforo.yaguarete on engine {} missing Avenida 1 drained state: {}",
             engine,
             res.stdout
         );
         assert!(
-            res.stdout.contains("Estado lista: AVENIDA{semaforo: 'rojo'"),
-            "semaforo.yaguarete on engine {} missing avenue state: {}",
+            res.stdout.contains("Avenida 2 | Semaforo: rojo | Autos: 3"),
+            "semaforo.yaguarete on engine {} missing Avenida 2 full state: {}",
             engine,
             res.stdout
         );

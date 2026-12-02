@@ -31,11 +31,28 @@ from typing import Optional, Tuple, Dict, Any
 
 GITHUB_REPO = "caidevOficial/Yaguarete_Lang"
 API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
-CACHE_TTL_SECONDS = 3600  # 1 hora de caché para verificaciones en segundo plano
+CACHE_TTL_SECS = 43200.0  # 12 horas de caché para verificaciones en segundo plano
+CACHE_TTL_SECONDS = CACHE_TTL_SECS
 
 _NEW_RELEASE_INFO: Optional[Dict[str, Any]] = None
 _CHECK_STARTED = False
 _BACKGROUND_THREAD: Optional[threading.Thread] = None
+
+
+def is_network_disabled() -> bool:
+    """Indica si el acceso a red está deshabilitado por variables de entorno Eco/Offline."""
+    return (
+        os.environ.get("YAGUARETE_NO_UPDATE_CHECK") == "1"
+        or os.environ.get("YAGUARETE_ECO_OFFLINE") == "1"
+    )
+
+
+def _get_cache_ttl() -> float:
+    if CACHE_TTL_SECS != 43200.0:
+        return float(CACHE_TTL_SECS)
+    if CACHE_TTL_SECONDS != 43200.0:
+        return float(CACHE_TTL_SECONDS)
+    return 43200.0
 
 
 def parse_version(v_str: str) -> Tuple[int, ...]:
@@ -48,27 +65,41 @@ def parse_version(v_str: str) -> Tuple[int, ...]:
     return tuple(parts)
 
 
-def get_cache_file_path() -> str:
+def get_cache_file_path(ensure_dirs: bool = True) -> str:
     """Devuelve la ruta al archivo de caché local de versiones."""
     local_app_data = os.environ.get("LOCALAPPDATA")
     if local_app_data:
         cache_dir = os.path.join(local_app_data, "Yaguarete")
     else:
         cache_dir = os.path.join(os.path.expanduser("~"), ".yaguarete")
-    os.makedirs(cache_dir, exist_ok=True)
+    if ensure_dirs:
+        os.makedirs(cache_dir, exist_ok=True)
     return os.path.join(cache_dir, "version_cache.json")
+
+
+def _read_raw_cache() -> Optional[Dict[str, Any]]:
+    """Lee el archivo de caché local sin evaluar expiración (usado también para recuperar ETag)."""
+    try:
+        cache_file = get_cache_file_path(ensure_dirs=False)
+        if os.path.exists(cache_file):
+            with open(cache_file, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, dict):
+                return data
+    except Exception:
+        pass
+    return None
 
 
 def read_cached_version() -> Optional[Dict[str, Any]]:
     """Lee la última comprobación de versión guardada en caché si no ha expirado."""
+    data = _read_raw_cache()
+    if not data:
+        return None
     try:
-        cache_file = get_cache_file_path()
-        if os.path.exists(cache_file):
-            with open(cache_file, "r", encoding="utf-8") as f:
-                data = json.load(f)
-            last_checked = data.get("last_checked", 0)
-            if time.time() - last_checked < CACHE_TTL_SECONDS:
-                return data
+        last_checked = float(data.get("last_checked", 0))
+        if last_checked > 0 and (time.time() - last_checked) < _get_cache_ttl():
+            return data
     except Exception:
         pass
     return None
@@ -77,7 +108,7 @@ def read_cached_version() -> Optional[Dict[str, Any]]:
 def write_cached_version(data: Dict[str, Any]):
     """Guarda en caché local los metadatos de la última versión comprobada."""
     try:
-        cache_file = get_cache_file_path()
+        cache_file = get_cache_file_path(ensure_dirs=True)
         data["last_checked"] = time.time()
         with open(cache_file, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=2)
@@ -87,16 +118,39 @@ def write_cached_version(data: Dict[str, Any]):
 
 def fetch_latest_release_online(timeout: float = 5.0) -> Optional[Dict[str, Any]]:
     """Consulta la API pública de GitHub para obtener la última versión lanzada."""
+    if is_network_disabled():
+        return None
+
+    prev_cache = _read_raw_cache()
+    prev_etag = ""
+    if prev_cache and prev_cache.get("latest_version"):
+        raw_etag = prev_cache.get("etag")
+        if isinstance(raw_etag, str):
+            prev_etag = raw_etag.strip()
+
+    headers = {
+        "User-Agent": "Yaguarete-Lang-Updater",
+        "Accept": "application/vnd.github.v3+json",
+    }
+    token = (os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or "").strip()
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    if prev_etag:
+        headers["If-None-Match"] = prev_etag
+
     try:
-        req = urllib.request.Request(
-            API_URL,
-            headers={
-                "User-Agent": "Yaguarete-Lang-Updater",
-                "Accept": "application/vnd.github.v3+json"
-            }
-        )
+        req = urllib.request.Request(API_URL, headers=headers)
         with urllib.request.urlopen(req, timeout=timeout) as response:
-            if response.status == 200:
+            status_code = getattr(response, "status", None) or response.getcode()
+            if status_code == 304 and prev_cache and prev_cache.get("latest_version"):
+                write_cached_version(prev_cache)
+                return prev_cache
+            if status_code == 200:
+                resp_headers = getattr(response, "headers", None)
+                etag = ""
+                if resp_headers is not None:
+                    etag = (resp_headers.get("ETag", "") or resp_headers.get("etag", "")).strip()
+
                 payload = json.loads(response.read().decode("utf-8"))
                 tag_name = payload.get("tag_name", "")
                 latest_ver = tag_name.lstrip("vV")
@@ -114,17 +168,28 @@ def fetch_latest_release_online(timeout: float = 5.0) -> Optional[Dict[str, Any]
                     elif name.lower().endswith(".vsix"):
                         vsix_url = dl_url
 
-                info = {
+                info: Dict[str, Any] = {
                     "tag_name": tag_name,
                     "latest_version": latest_ver,
                     "html_url": payload.get("html_url", f"https://github.com/{GITHUB_REPO}/releases/latest"),
                     "installer_url": installer_url,
                     "cli_url": cli_url,
                     "vsix_url": vsix_url,
-                    "body": payload.get("body", "")
+                    "body": payload.get("body", ""),
+                    "etag": etag,
                 }
                 write_cached_version(info)
                 return info
+    except urllib.error.HTTPError as e:
+        try:
+            if e.code == 304 and prev_cache and prev_cache.get("latest_version"):
+                write_cached_version(prev_cache)
+                return prev_cache
+        finally:
+            try:
+                e.close()
+            except Exception:
+                pass
     except Exception:
         pass
     return None
@@ -144,19 +209,21 @@ def check_version_status(
     """
     info = None
     if force_online:
+        if os.environ.get("YAGUARETE_ECO_OFFLINE") == "1":
+            return "NETWORK_ERROR", None
         info = fetch_latest_release_online(timeout=timeout)
     else:
         cached = read_cached_version()
-        if cached and "latest_version" in cached:
-            # Si en caché ya hay una versión superior a la actual, usarla
-            if parse_version(cached["latest_version"]) > parse_version(current_version):
-                info = cached
-            else:
-                info = fetch_latest_release_online(timeout=timeout) or cached
+        if cached and cached.get("latest_version"):
+            # Caché fresca (< 12h): usar directamente sin red ni reescritura en disco,
+            # incluso cuando latest_version == current_version (ya actualizado).
+            info = cached
+        elif is_network_disabled():
+            return "NETWORK_ERROR", None
         else:
             info = fetch_latest_release_online(timeout=timeout)
 
-    if not info or "latest_version" not in info:
+    if not info or not info.get("latest_version"):
         return "NETWORK_ERROR", None
 
     curr_tuple = parse_version(current_version)
@@ -173,6 +240,17 @@ def check_for_update(
     force_online: bool = False
 ) -> Optional[Dict[str, Any]]:
     """Verifica si existe una versión más reciente que la actual."""
+    if os.environ.get("YAGUARETE_NO_UPDATE_CHECK") == "1":
+        return None
+    if not allow_network or os.environ.get("YAGUARETE_ECO_OFFLINE") == "1":
+        if force_online:
+            return None
+        cached = read_cached_version()
+        if cached and cached.get("latest_version"):
+            if parse_version(cached["latest_version"]) > parse_version(current_version):
+                return cached
+        return None
+
     status, info = check_version_status(
         current_version,
         force_online=force_online,
@@ -210,9 +288,9 @@ def start_background_check(current_version: str):
     if _CHECK_STARTED:
         return
 
-    # Silenciar en entornos automáticos, tests, CI o LSP
+    # Silenciar en entornos automáticos, modo eco/offline, tests, CI o LSP
     if (
-        os.environ.get("YAGUARETE_NO_UPDATE_CHECK") == "1"
+        is_network_disabled()
         or os.environ.get("YAGUARETE_HIDE_BANNER") == "1"
         or os.environ.get("CI") == "true"
         or "GITHUB_ACTIONS" in os.environ
@@ -228,13 +306,13 @@ def start_background_check(current_version: str):
 
     _CHECK_STARTED = True
 
-    # 1. Si ya tenemos en caché local reciente (< 1 hora):
+    # 1. Si ya tenemos en caché local reciente (< 12 horas):
     cached = read_cached_version()
-    if cached and "latest_version" in cached:
+    if cached and cached.get("latest_version"):
         if parse_version(cached["latest_version"]) > parse_version(current_version):
             global _NEW_RELEASE_INFO
             _NEW_RELEASE_INFO = cached
-        # Si la caché está fresca (haya actualización o ya estemos al día), no consultar en red
+        # Si la caché está fresca (haya actualización o ya estemos al día), no consultar en red ni crear hilo
         return
 
     # 2. De lo contrario, consultar en segundo plano sin ralentizar la ejecución del programa

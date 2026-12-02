@@ -34,19 +34,68 @@ function getPythonPath() {
     return process.platform === 'win32' ? 'python' : 'python3';
 }
 
+let cachedYaguareteRunner = null;
+let cachedDapSupported = null;
+
 /**
- * Obtiene el comando o ejecutable de YAGUARETÉ a utilizar.
+ * Invalida la caché en memoria del ejecutable de YAGUARETÉ.
+ */
+function invalidateYaguareteRunnerCache() {
+    cachedYaguareteRunner = null;
+    cachedDapSupported = null;
+}
+
+/**
+ * Ejecuta un proceso síncrono de sondeo evitando levantar un intérprete de comandos
+ * (`shell: false`), usando `shell: true` únicamente como fallback ante `EINVAL` (.cmd/.bat).
+ */
+function spawnSyncDirect(executable, args, timeoutMs) {
+    let res;
+    try {
+        res = cp.spawnSync(executable, args, {
+            shell: false,
+            windowsHide: true,
+            timeout: timeoutMs
+        });
+    } catch (err) {
+        if (err && err.code === 'EINVAL') {
+            return cp.spawnSync(executable, args, {
+                shell: true,
+                windowsHide: true,
+                timeout: timeoutMs
+            });
+        }
+        throw err;
+    }
+    if (res && res.error && res.error.code === 'EINVAL') {
+        res = cp.spawnSync(executable, args, {
+            shell: true,
+            windowsHide: true,
+            timeout: timeoutMs
+        });
+    }
+    return res;
+}
+
+/**
+ * Obtiene el comando o ejecutable de YAGUARETÉ a utilizar (con caché en memoria).
  * Prioridad:
  * 1. Configuración explícita `yaguarete.cliPath`
- * 2. `yaguarete.exe` instalado en %LOCALAPPDATA%\Programs\Yaguarete\bin\yaguarete.exe
- * 3. `yaguarete` disponible en PATH
- * 4. Fallback a Python (`yaguarete.pythonPath` o `python`/`python3`)
+ * 2. Binario local de release/debug en el workspace actual
+ * 3. `yaguarete.exe` instalado en %LOCALAPPDATA%\Programs\Yaguarete\bin\yaguarete.exe (o rutas Unix)
+ * 4. `yaguarete` disponible en PATH (invocación directa sin `shell: true`)
+ * 5. Fallback a Python (`yaguarete.pythonPath` o `python`/`python3`)
  */
 function getYaguareteRunner() {
+    if (cachedYaguareteRunner) {
+        return cachedYaguareteRunner;
+    }
+
     const config = vscode.workspace.getConfiguration('yaguarete');
     const configuredCli = config.get('cliPath');
     if (configuredCli && configuredCli.trim().length > 0 && fs.existsSync(configuredCli.trim())) {
-        return { isCli: true, executable: configuredCli.trim() };
+        cachedYaguareteRunner = { isCli: true, executable: configuredCli.trim() };
+        return cachedYaguareteRunner;
     }
 
     // 1. Binario local de release o debug en el workspace actual
@@ -63,7 +112,8 @@ function getYaguareteRunner() {
             ];
         for (const candidate of candidateBins) {
             if (fs.existsSync(candidate)) {
-                return { isCli: true, executable: candidate };
+                cachedYaguareteRunner = { isCli: true, executable: candidate };
+                return cachedYaguareteRunner;
             }
         }
     }
@@ -73,29 +123,34 @@ function getYaguareteRunner() {
         const localAppData = process.env.LOCALAPPDATA || path.join(process.env.USERPROFILE || '', 'AppData', 'Local');
         const defaultCli = path.join(localAppData, 'Programs', 'Yaguarete', 'bin', 'yaguarete.exe');
         if (fs.existsSync(defaultCli)) {
-            return { isCli: true, executable: defaultCli };
+            cachedYaguareteRunner = { isCli: true, executable: defaultCli };
+            return cachedYaguareteRunner;
         }
     } else {
         // 2b. Rutas estándar en Linux y macOS
         const unixCandidates = ['/usr/local/bin/yaguarete', '/usr/bin/yaguarete', path.join(process.env.HOME || '', '.local', 'bin', 'yaguarete')];
         for (const unixBin of unixCandidates) {
             if (fs.existsSync(unixBin)) {
-                return { isCli: true, executable: unixBin };
+                cachedYaguareteRunner = { isCli: true, executable: unixBin };
+                return cachedYaguareteRunner;
             }
         }
     }
 
-    // 3. Binario en PATH
+    // 3. Binario en PATH (invocación directa sin shell)
     try {
-        const testRes = cp.spawnSync(process.platform === 'win32' ? 'yaguarete.exe' : 'yaguarete', ['--help'], { shell: true, timeout: 1000 });
+        const pathBin = process.platform === 'win32' ? 'yaguarete.exe' : 'yaguarete';
+        const testRes = spawnSyncDirect(pathBin, ['--help'], 1000);
         const output = (testRes.stdout ? testRes.stdout.toString() : '') + (testRes.stderr ? testRes.stderr.toString() : '');
         if (testRes.status === 0 && !output.includes('YAGUARETE Stub Test Binary')) {
-            return { isCli: true, executable: process.platform === 'win32' ? 'yaguarete.exe' : 'yaguarete' };
+            cachedYaguareteRunner = { isCli: true, executable: pathBin };
+            return cachedYaguareteRunner;
         }
     } catch (e) {}
 
     // 4. Fallback a Python si no se encuentra el binario nativo de Rust
-    return { isCli: false, executable: getPythonPath() };
+    cachedYaguareteRunner = { isCli: false, executable: getPythonPath() };
+    return cachedYaguareteRunner;
 }
 
 /**
@@ -190,19 +245,62 @@ function activate(context) {
     const diagnosticCollection = vscode.languages.createDiagnosticCollection('yaguarete');
     context.subscriptions.push(diagnosticCollection);
 
-    let checkTimeout = null;
+    const checkTimeouts = new Map();
+    const activeCheckProcesses = new Map();
+    const lastCheckedText = new Map();
+
+    context.subscriptions.push({
+        dispose() {
+            for (const timer of checkTimeouts.values()) {
+                clearTimeout(timer);
+            }
+            checkTimeouts.clear();
+            for (const entry of activeCheckProcesses.values()) {
+                entry.cancelled = true;
+                try {
+                    entry.proc.kill();
+                } catch (_) {}
+            }
+            activeCheckProcesses.clear();
+            lastCheckedText.clear();
+        }
+    });
 
     /**
      * Ejecuta lsp_check sobre el documento y publica diagnósticos.
+     * Cancela procesos previos en vuelo para el mismo URI, evita relanzar si el texto
+     * no cambió respecto al último chequeo exitoso e invoca el binario directamente (`shell: false`).
      */
     function updateDiagnostics(document) {
-        if (!document || (document.languageId !== 'yaguarete' && !document.fileName.endsWith('.yaguarete'))) {
+        if (!document || document.isClosed || (document.languageId !== 'yaguarete' && !document.fileName.endsWith('.yaguarete'))) {
+            return;
+        }
+
+        const uriKey = document.uri.toString();
+        const sourceText = document.getText();
+
+        // Si ya hay un proceso lsp-check en vuelo para este URI:
+        // - Si verifica exactamente el mismo texto, dejarlo terminar sin duplicar trabajo.
+        // - Si el texto cambió, terminar el proceso anterior antes de lanzar el nuevo.
+        const prevEntry = activeCheckProcesses.get(uriKey);
+        if (prevEntry) {
+            if (prevEntry.text === sourceText) {
+                return;
+            }
+            prevEntry.cancelled = true;
+            activeCheckProcesses.delete(uriKey);
+            try {
+                prevEntry.proc.kill();
+            } catch (_) {}
+        }
+
+        // Deduplicación: si el contenido ya fue verificado con éxito, no lanzar otro subproceso
+        if (lastCheckedText.get(uriKey) === sourceText) {
             return;
         }
 
         const runner = getYaguareteRunner();
         const workingDir = getWorkingDirectory(document);
-        const sourceText = document.getText();
 
         const env = Object.assign({}, process.env);
         // Asegurar que el directorio de trabajo esté en PYTHONPATH para importar pseudocode en modo fallback
@@ -213,92 +311,166 @@ function activate(context) {
         }
 
         const args = runner.isCli ? ['lsp-check', '--lenient', '--stdin'] : ['-m', 'pseudocode.lsp_check', '--lenient'];
-        const proc = cp.spawn(runner.executable, args, {
-            cwd: workingDir,
-            env: env,
-            shell: process.platform === 'win32'
-        });
 
-        let stdoutData = '';
-        let stderrData = '';
-
-        proc.stdout.on('data', (data) => {
-            stdoutData += data.toString('utf-8');
-        });
-
-        proc.stderr.on('data', (data) => {
-            stderrData += data.toString('utf-8');
-        });
-
-        proc.on('close', (code) => {
-            if (!stdoutData.trim()) {
-                if (stderrData.trim()) {
-                    console.error('YAGUARETÉ linter stderr:', stderrData);
+        function launchCheckProcess(useShell) {
+            let proc;
+            try {
+                proc = cp.spawn(runner.executable, args, {
+                    cwd: workingDir,
+                    env: env,
+                    shell: useShell,
+                    windowsHide: true
+                });
+            } catch (syncErr) {
+                if (!useShell && syncErr && syncErr.code === 'EINVAL') {
+                    launchCheckProcess(true);
+                    return;
                 }
+                invalidateYaguareteRunnerCache();
+                console.warn('No se pudo invocar el verificador de YAGUARETÉ:', syncErr.message);
                 return;
             }
 
-            try {
-                const parsed = JSON.parse(stdoutData);
-                const items = parsed.diagnostics || [];
-                const diagnostics = [];
+            const entry = { proc, text: sourceText, cancelled: false };
+            activeCheckProcesses.set(uriKey, entry);
 
-                for (const item of items) {
-                    const line = Math.max(0, Math.min(item.line, Math.max(0, document.lineCount - 1)));
-                    const lineText = line < document.lineCount ? document.lineAt(line).text : '';
-                    let char = Math.max(0, item.character || 0);
-                    if (char >= lineText.length && lineText.length > 0) {
-                        char = Math.max(0, lineText.length - 1);
-                    }
+            let stdoutData = '';
+            let stderrData = '';
 
-                    const length = Math.max(1, item.length || (lineText.length > char ? lineText.length - char : 1));
-                    const endChar = Math.min(char + length, Math.max(char + 1, lineText.length));
+            proc.stdout.on('data', (data) => {
+                if (!entry.cancelled) {
+                    stdoutData += data.toString('utf-8');
+                }
+            });
 
-                    const range = new vscode.Range(line, char, line, endChar);
+            proc.stderr.on('data', (data) => {
+                if (!entry.cancelled) {
+                    stderrData += data.toString('utf-8');
+                }
+            });
 
-                    let severity = vscode.DiagnosticSeverity.Error;
-                    if (item.severity === 'warning') {
-                        severity = vscode.DiagnosticSeverity.Warning;
-                    } else if (item.severity === 'info') {
-                        severity = vscode.DiagnosticSeverity.Information;
-                    } else if (item.severity === 'hint') {
-                        severity = vscode.DiagnosticSeverity.Hint;
-                    }
-
-                    const diag = new vscode.Diagnostic(range, item.message, severity);
-                    diag.source = 'YAGUARETÉ (' + (item.source || 'linter') + ')';
-                    diagnostics.push(diag);
+            proc.on('close', () => {
+                if (activeCheckProcesses.get(uriKey) === entry) {
+                    activeCheckProcesses.delete(uriKey);
+                }
+                if (entry.cancelled || document.isClosed) {
+                    return;
                 }
 
-                diagnosticCollection.set(document.uri, diagnostics);
-            } catch (err) {
-                console.error('Error parseando JSON de YAGUARETÉ diagnostics:', err, stdoutData);
+                if (!stdoutData.trim()) {
+                    if (stderrData.trim()) {
+                        console.error('YAGUARETÉ linter stderr:', stderrData);
+                    }
+                    return;
+                }
+
+                try {
+                    const parsed = JSON.parse(stdoutData);
+                    const items = parsed.diagnostics || [];
+                    const diagnostics = [];
+
+                    for (const item of items) {
+                        const line = Math.max(0, Math.min(item.line, Math.max(0, document.lineCount - 1)));
+                        const lineText = line < document.lineCount ? document.lineAt(line).text : '';
+                        let char = Math.max(0, item.character || 0);
+                        if (char >= lineText.length && lineText.length > 0) {
+                            char = Math.max(0, lineText.length - 1);
+                        }
+
+                        const length = Math.max(1, item.length || (lineText.length > char ? lineText.length - char : 1));
+                        const endChar = Math.min(char + length, Math.max(char + 1, lineText.length));
+
+                        const range = new vscode.Range(line, char, line, endChar);
+
+                        let severity = vscode.DiagnosticSeverity.Error;
+                        if (item.severity === 'warning') {
+                            severity = vscode.DiagnosticSeverity.Warning;
+                        } else if (item.severity === 'info') {
+                            severity = vscode.DiagnosticSeverity.Information;
+                        } else if (item.severity === 'hint') {
+                            severity = vscode.DiagnosticSeverity.Hint;
+                        }
+
+                        const diag = new vscode.Diagnostic(range, item.message, severity);
+                        diag.source = 'YAGUARETÉ (' + (item.source || 'linter') + ')';
+                        diagnostics.push(diag);
+                    }
+
+                    diagnosticCollection.set(document.uri, diagnostics);
+                    lastCheckedText.set(uriKey, sourceText);
+                } catch (err) {
+                    console.error('Error parseando JSON de YAGUARETÉ diagnostics:', err, stdoutData);
+                }
+            });
+
+            proc.on('error', (err) => {
+                if (activeCheckProcesses.get(uriKey) === entry) {
+                    activeCheckProcesses.delete(uriKey);
+                }
+                if (entry.cancelled) {
+                    return;
+                }
+                if (!useShell && err && err.code === 'EINVAL') {
+                    entry.cancelled = true;
+                    launchCheckProcess(true);
+                    return;
+                }
+                invalidateYaguareteRunnerCache();
+                console.warn('No se pudo invocar el verificador de YAGUARETÉ:', err.message);
+            });
+
+            // Enviar contenido actual del editor vía stdin
+            try {
+                if (proc.stdin) {
+                    proc.stdin.on('error', () => {
+                        // Ignorar errores de pipe roto si el proceso fue cancelado o terminó rápido
+                    });
+                    proc.stdin.write(sourceText, 'utf-8');
+                    proc.stdin.end();
+                }
+            } catch (e) {
+                // Ignorar errores de pipe roto si el proceso terminó rápido
             }
-        });
-
-        proc.on('error', (err) => {
-            console.warn('No se pudo invocar el verificador de YAGUARETÉ:', err.message);
-        });
-
-        // Enviar contenido actual del editor vía stdin
-        try {
-            proc.stdin.write(sourceText, 'utf-8');
-            proc.stdin.end();
-        } catch (e) {
-            // Ignorar errores de pipe roto si el proceso terminó rápido
         }
+
+        launchCheckProcess(false);
     }
+
+    // Invalidación automática de caché cuando cambia la configuración o las carpetas del workspace
+    context.subscriptions.push(
+        vscode.workspace.onDidChangeConfiguration((event) => {
+            if (event.affectsConfiguration('yaguarete')) {
+                invalidateYaguareteRunnerCache();
+                lastCheckedText.clear();
+                vscode.window.visibleTextEditors.forEach((editor) => {
+                    if (editor && editor.document) {
+                        updateDiagnostics(editor.document);
+                    }
+                });
+            }
+        })
+    );
+
+    context.subscriptions.push(
+        vscode.workspace.onDidChangeWorkspaceFolders(() => {
+            invalidateYaguareteRunnerCache();
+        })
+    );
 
     // Suscripciones de eventos para diagnósticos en tiempo real
     context.subscriptions.push(
         vscode.workspace.onDidChangeTextDocument((event) => {
             if (event.document.languageId === 'yaguarete' || event.document.fileName.endsWith('.yaguarete')) {
-                if (checkTimeout) {
-                    clearTimeout(checkTimeout);
+                const uriKey = event.document.uri.toString();
+                const prevTimer = checkTimeouts.get(uriKey);
+                if (prevTimer) {
+                    clearTimeout(prevTimer);
                 }
-                checkTimeout = setTimeout(() => {
+                const timer = setTimeout(() => {
+                    checkTimeouts.delete(uriKey);
                     updateDiagnostics(event.document);
                 }, 250);
+                checkTimeouts.set(uriKey, timer);
             }
         })
     );
@@ -329,12 +501,33 @@ function activate(context) {
     context.subscriptions.push(
         vscode.workspace.onDidSaveTextDocument((doc) => {
             ensureYaguareteLanguage(doc);
+            const uriKey = doc.uri.toString();
+            const pendingTimer = checkTimeouts.get(uriKey);
+            if (pendingTimer) {
+                clearTimeout(pendingTimer);
+                checkTimeouts.delete(uriKey);
+            }
             updateDiagnostics(doc);
         })
     );
 
     context.subscriptions.push(
         vscode.workspace.onDidCloseTextDocument((doc) => {
+            const uriKey = doc.uri.toString();
+            const pendingTimer = checkTimeouts.get(uriKey);
+            if (pendingTimer) {
+                clearTimeout(pendingTimer);
+                checkTimeouts.delete(uriKey);
+            }
+            const activeEntry = activeCheckProcesses.get(uriKey);
+            if (activeEntry) {
+                activeEntry.cancelled = true;
+                activeCheckProcesses.delete(uriKey);
+                try {
+                    activeEntry.proc.kill();
+                } catch (_) {}
+            }
+            lastCheckedText.delete(uriKey);
             diagnosticCollection.delete(doc.uri);
         })
     );
@@ -1844,9 +2037,13 @@ function activate(context) {
                     throw new Error('El depurador de YAGUARETÉ requiere el CLI nativo (yaguarete.exe). Instálalo o configura "yaguarete.cliPath".');
                 }
                 // Las versiones anteriores del CLI no tienen el subcomando `dap`
-                const probe = cp.spawnSync(runner.executable, ['--help'], { timeout: 3000, shell: process.platform === 'win32' });
-                const helpText = (probe.stdout ? probe.stdout.toString() : '');
-                if (!/\bdap\b/.test(helpText)) {
+                if (cachedDapSupported === null) {
+                    const probe = spawnSyncDirect(runner.executable, ['--help'], 3000);
+                    const helpText = (probe.stdout ? probe.stdout.toString() : '');
+                    cachedDapSupported = /\bdap\b/.test(helpText);
+                }
+                if (!cachedDapSupported) {
+                    invalidateYaguareteRunnerCache();
                     throw new Error('El yaguarete instalado no incluye el depurador. Actualiza con: yaguarete update');
                 }
                 return new vscode.DebugAdapterExecutable(runner.executable, ['dap']);
@@ -1898,7 +2095,9 @@ function activate(context) {
     }
 }
 
-function deactivate() {}
+function deactivate() {
+    invalidateYaguareteRunnerCache();
+}
 
 module.exports = {
     activate,

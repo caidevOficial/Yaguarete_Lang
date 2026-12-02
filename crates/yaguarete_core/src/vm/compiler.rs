@@ -30,6 +30,10 @@ pub enum BuiltinId {
     Max = 19,
     Redondear = 20,
     AbrirArchivo = 21,
+    ArchivoLeerLinea = 22,
+    ArchivoEscribirLinea = 23,
+    ArchivoCerrar = 24,
+    ArchivoPasoBucle = 25,
 }
 
 #[derive(Debug, Clone)]
@@ -455,6 +459,7 @@ impl Compiler {
                 Ok(())
             }
             Statement::While { condition, body } => {
+                let archivo_target = Self::find_archivo_target_in_expr(condition).cloned();
                 let loop_start = self.chunk.code.len();
                 self.compile_expression(condition)?;
                 let exit_jump = self.emit_jump(OpCode::JumpIfFalse);
@@ -466,18 +471,35 @@ impl Compiler {
                 }
                 self.end_scope();
 
+                if let Some(ref target_expr) = archivo_target {
+                    self.compile_expression(target_expr)?;
+                    self.emit_opcode(OpCode::Builtin);
+                    self.emit_byte(BuiltinId::ArchivoPasoBucle as u8);
+                    self.emit_byte(1);
+                    self.emit_opcode(OpCode::Pop);
+                }
+
                 self.emit_loop(loop_start);
                 self.patch_jump(exit_jump);
                 self.emit_opcode(OpCode::Pop);
                 Ok(())
             }
             Statement::DoWhile { body, condition } => {
+                let archivo_target = Self::find_archivo_target_in_expr(condition).cloned();
                 let loop_start = self.chunk.code.len();
                 self.begin_scope();
                 for s in body {
                     self.compile_statement(s)?;
                 }
                 self.end_scope();
+
+                if let Some(ref target_expr) = archivo_target {
+                    self.compile_expression(target_expr)?;
+                    self.emit_opcode(OpCode::Builtin);
+                    self.emit_byte(BuiltinId::ArchivoPasoBucle as u8);
+                    self.emit_byte(1);
+                    self.emit_opcode(OpCode::Pop);
+                }
 
                 self.compile_expression(condition)?;
                 let exit_jump = self.emit_jump(OpCode::JumpIfFalse);
@@ -661,15 +683,46 @@ impl Compiler {
                 self.emit_opcode(OpCode::Call);
                 self.emit_byte(args.len() as u8);
             }
-            Expression::MethodCall { target: _, method: _, args: _ } => {
-                return Err(YaguareteError::Runtime {
-                    message: "Llamada a método aún no implementada en bytecode".into(),
-                    line: self.current_line,
-                    column: self.current_col,
-                });
+            Expression::MethodCall { target, method, args } => {
+                let method_upper = method.to_uppercase();
+                let builtin_id = match method_upper.as_str() {
+                    "LEER_LINEA" => BuiltinId::ArchivoLeerLinea,
+                    "ESCRIBIR_LINEA" => BuiltinId::ArchivoEscribirLinea,
+                    "CERRAR_ARCHIVO" => BuiltinId::ArchivoCerrar,
+                    _ => {
+                        return Err(YaguareteError::Runtime {
+                            message: format!("Método '{}' no existe en tipo ARCHIVO", method),
+                            line: self.current_line,
+                            column: self.current_col,
+                        });
+                    }
+                };
+                self.compile_expression(target)?;
+                for arg in args {
+                    self.compile_expression(arg)?;
+                }
+                self.emit_opcode(OpCode::Builtin);
+                self.emit_byte(builtin_id as u8);
+                self.emit_byte((1 + args.len()) as u8);
             }
         }
         Ok(())
+    }
+
+    fn find_archivo_target_in_expr(expr: &Expression) -> Option<&Expression> {
+        match expr {
+            Expression::MemberAccess { target, member }
+                if member.eq_ignore_ascii_case("findearchivo") =>
+            {
+                Some(target.as_ref())
+            }
+            Expression::Unary { expr, .. } => Self::find_archivo_target_in_expr(expr),
+            Expression::Binary { left, right, .. } => {
+                Self::find_archivo_target_in_expr(left)
+                    .or_else(|| Self::find_archivo_target_in_expr(right))
+            }
+            _ => None,
+        }
     }
 
     fn compile_binary_op(&mut self, op: BinaryOp) {

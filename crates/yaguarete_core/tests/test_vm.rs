@@ -157,7 +157,7 @@ fn test_vm_structs() {
 #[test]
 fn test_vm_ejemplo_file() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap();
-    let file = root.join("ejemplo.yaguarete");
+    let file = root.join("ejemplos_codigo").join("ejemplo.yaguarete");
     let out = yaguarete_core::run_file_vm(file, false).unwrap();
     assert!(out.iter().any(|l| l.contains("Recorriendo el nodo: Nodo 1")));
     assert!(out.iter().any(|l| l.contains("Recorriendo el nodo: Nodo 5")));

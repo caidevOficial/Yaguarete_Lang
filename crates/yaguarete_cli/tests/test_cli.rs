@@ -10,7 +10,7 @@ fn test_cli_version() {
 
         assert!(output.status.success());
         let stdout = String::from_utf8_lossy(&output.stdout);
-        assert!(stdout.contains("YAGUARETÉ (v0.2.1)"), "Flag {} failed banner version check", flag);
+        assert!(stdout.contains("YAGUARETÉ (v0.3.0)"), "Flag {} failed banner version check", flag);
         assert!(stdout.contains("Hello from the YAGUARETÉ community. [Dev: Facu Falcone]"), "Flag {} failed dev check", flag);
     }
 }
@@ -33,7 +33,7 @@ fn test_cli_help() {
 #[test]
 fn test_cli_check_valid() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap();
-    let file = root.join("ejemplo.yaguarete");
+    let file = root.join("ejemplos_codigo").join("ejemplo.yaguarete");
     let output = Command::new(env!("CARGO_BIN_EXE_yaguarete"))
         .args(["check", file.to_str().unwrap()])
         .output()
@@ -47,7 +47,7 @@ fn test_cli_check_valid() {
 #[test]
 fn test_cli_run_with_time() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap();
-    let file = root.join("ejemplo.yaguarete");
+    let file = root.join("ejemplos_codigo").join("ejemplo.yaguarete");
     let output = Command::new(env!("CARGO_BIN_EXE_yaguarete"))
         .args(["run", file.to_str().unwrap(), "--time"])
         .output()
@@ -62,7 +62,7 @@ fn test_cli_run_with_time() {
 #[test]
 fn test_cli_run_with_time_full() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap();
-    let file = root.join("sort.yaguarete");
+    let file = root.join("ejemplos_codigo").join("sort.yaguarete");
     let output = Command::new(env!("CARGO_BIN_EXE_yaguarete"))
         .args(["run", file.to_str().unwrap(), "--time-full"])
         .output()
@@ -202,7 +202,7 @@ fn test_cli_default_launches_repl_on_empty_args() {
 #[test]
 fn test_cli_run_colas_yaguarete_default_vm() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap();
-    let file = root.join("colas.yaguarete");
+    let file = root.join("ejemplos_codigo").join("colas.yaguarete");
     let output = Command::new(env!("CARGO_BIN_EXE_yaguarete"))
         .args(["run", file.to_str().unwrap()])
         .output()
@@ -221,7 +221,7 @@ fn test_cli_run_colas_yaguarete_default_vm() {
 #[test]
 fn test_cli_run_colas_yaguarete_ast() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap();
-    let file = root.join("colas.yaguarete");
+    let file = root.join("ejemplos_codigo").join("colas.yaguarete");
     let output = Command::new(env!("CARGO_BIN_EXE_yaguarete"))
         .args(["run", file.to_str().unwrap(), "--engine", "ast"])
         .output()
@@ -240,7 +240,7 @@ fn test_cli_run_colas_yaguarete_ast() {
 #[test]
 fn test_cli_run_semaforo_yaguarete_default_vm() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap();
-    let file = root.join("semaforo.yaguarete");
+    let file = root.join("ejemplos_codigo").join("semaforo.yaguarete");
     let output = Command::new(env!("CARGO_BIN_EXE_yaguarete"))
         .args(["run", file.to_str().unwrap()])
         .output()
@@ -248,16 +248,16 @@ fn test_cli_run_semaforo_yaguarete_default_vm() {
 
     assert!(output.status.success(), "semaforo.yaguarete failed: {}", String::from_utf8_lossy(&output.stderr));
     let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(stdout.contains("Auto agregado: AUTO{numero_auto: 2, proximo_auto: NULO}"));
-    assert!(stdout.contains("Auto agregado: AUTO{numero_auto: 3, proximo_auto: NULO}"));
-    assert!(stdout.contains("Estado lista: AVENIDA{semaforo: 'rojo', primer_auto: AUTO{numero_auto: 1, proximo_auto: AUTO{numero_auto: 2, proximo_auto: NULO}}"));
-    assert!(stdout.contains("Estado lista: AVENIDA{semaforo: 'rojo', primer_auto: AUTO{numero_auto: 1, proximo_auto: AUTO{numero_auto: 2, proximo_auto: AUTO{numero_auto: 3, proximo_auto: NULO}}}"));
+    assert!(stdout.contains("Avenida 1 | Semaforo: rojo | Autos: 1"));
+    assert!(stdout.contains("Avenida 1 | Semaforo: rojo | Autos: 3"));
+    assert!(stdout.contains("Avenida 1 | Semaforo: verde | Autos: 0"));
+    assert!(stdout.contains("Avenida 2 | Semaforo: rojo | Autos: 3"));
 }
 
 #[test]
 fn test_cli_run_semaforo_yaguarete_ast() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap();
-    let file = root.join("semaforo.yaguarete");
+    let file = root.join("ejemplos_codigo").join("semaforo.yaguarete");
     let output = Command::new(env!("CARGO_BIN_EXE_yaguarete"))
         .args(["run", file.to_str().unwrap(), "--engine", "ast"])
         .output()
@@ -265,9 +265,9 @@ fn test_cli_run_semaforo_yaguarete_ast() {
 
     assert!(output.status.success(), "semaforo.yaguarete on AST engine failed: {}", String::from_utf8_lossy(&output.stderr));
     let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(stdout.contains("Auto agregado: AUTO{numero_auto: 2, proximo_auto: NULO}"));
-    assert!(stdout.contains("Auto agregado: AUTO{numero_auto: 3, proximo_auto: NULO}"));
-    assert!(stdout.contains("Estado lista: AVENIDA{semaforo: 'rojo', primer_auto: AUTO{numero_auto: 1, proximo_auto: AUTO{numero_auto: 2, proximo_auto: NULO}}"));
-    assert!(stdout.contains("Estado lista: AVENIDA{semaforo: 'rojo', primer_auto: AUTO{numero_auto: 1, proximo_auto: AUTO{numero_auto: 2, proximo_auto: AUTO{numero_auto: 3, proximo_auto: NULO}}}"));
+    assert!(stdout.contains("Avenida 1 | Semaforo: rojo | Autos: 1"));
+    assert!(stdout.contains("Avenida 1 | Semaforo: rojo | Autos: 3"));
+    assert!(stdout.contains("Avenida 1 | Semaforo: verde | Autos: 0"));
+    assert!(stdout.contains("Avenida 2 | Semaforo: rojo | Autos: 3"));
 }
 

@@ -2,8 +2,6 @@ name: Build & Release YAGUARETÉ
 
 on:
   push:
-    branches:
-      - main
     tags:
       - 'v*'
   workflow_dispatch:
@@ -11,19 +9,27 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: release-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+
 jobs:
   build-windows:
     name: Compilar Artefactos de Windows y VSIX
     runs-on: windows-latest
+    timeout-minutes: 30
 
     steps:
-      - name: Clonar Repositorio
+      - name: Clonar Repositorio (Shallow Clone)
         uses: actions/checkout@v4
         with:
-          fetch-depth: 0
+          fetch-depth: 1
 
       - name: Instalar Rust Toolchain
         uses: dtolnay/rust-toolchain@stable
+
+      - name: Cachear Dependencias de Rust
+        uses: Swatinem/rust-cache@v2
 
       - name: Configurar Python
         uses: actions/setup-python@v5
@@ -33,12 +39,23 @@ jobs:
       - name: Configurar Node.js (para empaquetar VSIX)
         uses: actions/setup-node@v4
         with:
-          node-version: 'latest'
+          node-version: '20'
+
+      - name: Cachear @vscode/vsce (npm)
+        id: cache-vsce
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.tool_cache }}/vsce-tool
+          key: vsce-tool-${{ runner.os }}-node20-v1
+
+      - name: Instalar @vscode/vsce (solo si no está en caché)
+        if: steps.cache-vsce.outputs.cache-hit != 'true'
+        run: npm install --prefix "${{ runner.tool_cache }}/vsce-tool" @vscode/vsce --no-audit --no-fund
 
       - name: Empaquetar Extensión de VS Code (VSIX)
         working-directory: ./extension-vscode
         run: |
-          npx -y @vscode/vsce package --no-git-tag-version
+          & "${{ runner.tool_cache }}/vsce-tool/node_modules/.bin/vsce.cmd" package --no-git-tag-version
 
       - name: Compilar yaguarete.exe e Instalador_Yaguarete.exe (Rust)
         run: |
@@ -59,6 +76,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: windows-artifacts
+          retention-days: 5
           path: |
             dist/Instalador_Yaguarete.exe
             dist/yaguarete.exe
@@ -67,25 +85,31 @@ jobs:
   build-linux:
     name: Compilar Binario Nativo Rust ELF y Paquetes Linux (.deb y .tar.gz)
     runs-on: ubuntu-latest
+    timeout-minutes: 25
 
     steps:
-      - name: Clonar Repositorio
+      - name: Clonar Repositorio (Shallow Clone)
         uses: actions/checkout@v4
         with:
-          fetch-depth: 0
+          fetch-depth: 1
 
       - name: Instalar Rust Toolchain
         uses: dtolnay/rust-toolchain@stable
+
+      - name: Cachear Dependencias de Rust
+        uses: Swatinem/rust-cache@v2
 
       - name: Configurar Python
         uses: actions/setup-python@v5
         with:
           python-version: '3.12'
 
-      - name: Instalar Herramientas de Sistema
+      - name: Verificar Herramientas de Sistema (evita apt-get redundante)
         run: |
-          sudo apt-get update
-          sudo apt-get install -y dpkg binutils
+          if ! command -v dpkg-deb >/dev/null 2>&1 || ! command -v strip >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends dpkg binutils
+          fi
 
       - name: Ejecutar Suite de Tests en Rust en Linux
         env:
@@ -113,6 +137,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: linux-artifacts
+          retention-days: 5
           path: |
             dist/yaguarete
             dist/*.deb
@@ -122,12 +147,19 @@ jobs:
     name: Publicar Release Oficial Multiplataforma
     needs: [build-windows, build-linux]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
 
     steps:
-      - name: Clonar Repositorio
+      - name: Clonar Repositorio (Historial Completo para Changelog y Git Tags)
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+
+      - name: Instalar Rust Toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cachear Dependencias de Rust (reutiliza caché para conteo de tests)
+        uses: Swatinem/rust-cache@v2
 
       - name: Configurar Python
         uses: actions/setup-python@v5

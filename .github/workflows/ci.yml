@@ -1,0 +1,96 @@
+name: Green CI - YAGUARETÉ
+
+on:
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - 'docs/**'
+      - 'wiki/**'
+      - '**/*.md'
+      - '**/*.pptx'
+      - 'LICENSE'
+      - '.github/ISSUE_TEMPLATE/**'
+  pull_request:
+    branches:
+      - main
+    paths-ignore:
+      - 'docs/**'
+      - 'wiki/**'
+      - '**/*.md'
+      - '**/*.pptx'
+      - 'LICENSE'
+      - '.github/ISSUE_TEMPLATE/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test-linux:
+    name: Tests Ligeros en Linux (Rust + Python)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Clonar Repositorio (Shallow Clone)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Instalar Rust Toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cachear Dependencias de Rust
+        uses: Swatinem/rust-cache@v2
+
+      - name: Configurar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Ejecutar Suite de Tests en Rust (Linux)
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: cargo test -p yaguarete_core -p yaguarete_cli
+
+      - name: Ejecutar Tests de Python Históricos
+        env:
+          YAGUARETE_NO_UPDATE_CHECK: "1"
+        run: python -m unittest discover -s tests -p "test_*.py"
+
+  test-windows:
+    name: Tests Ligeros en Windows (Rust + Instalador + Python)
+    needs: test-linux
+    runs-on: windows-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Clonar Repositorio (Shallow Clone)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Instalar Rust Toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cachear Dependencias de Rust
+        uses: Swatinem/rust-cache@v2
+
+      - name: Configurar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Ejecutar Suite de Tests en Rust (Windows + Installer)
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: cargo test -p yaguarete_core -p yaguarete_cli -p yaguarete_installer
+
+      - name: Ejecutar Tests de Python Históricos
+        env:
+          YAGUARETE_NO_UPDATE_CHECK: "1"
+        run: python -m unittest discover -s tests -p "test_*.py"

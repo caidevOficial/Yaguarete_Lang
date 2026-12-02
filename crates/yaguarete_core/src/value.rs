@@ -1,27 +1,69 @@
 use crate::error::YaguareteError;
-use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use rustc_hash::FxHashMap;
+use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 use std::fmt;
 use std::fs::{File, OpenOptions};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::path::Path;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+pub static IO_READ_OPS: AtomicU64 = AtomicU64::new(0);
+pub static IO_WRITE_OPS: AtomicU64 = AtomicU64::new(0);
+
+thread_local! {
+    static TL_IO_READ_OPS: Cell<u64> = const { Cell::new(0) };
+    static TL_IO_WRITE_OPS: Cell<u64> = const { Cell::new(0) };
+}
+
+#[inline(always)]
+fn record_io_read() {
+    IO_READ_OPS.fetch_add(1, Ordering::Relaxed);
+    TL_IO_READ_OPS.with(|c| c.set(c.get().wrapping_add(1)));
+}
+
+#[inline(always)]
+fn record_io_write() {
+    IO_WRITE_OPS.fetch_add(1, Ordering::Relaxed);
+    TL_IO_WRITE_OPS.with(|c| c.set(c.get().wrapping_add(1)));
+}
+
+/// Devuelve los contadores acumulados de operaciones de lectura y escritura del hilo actual.
+#[inline(always)]
+pub fn thread_io_counters() -> (u64, u64) {
+    let r = TL_IO_READ_OPS.with(|c| c.get());
+    let w = TL_IO_WRITE_OPS.with(|c| c.get());
+    (r, w)
+}
+
+/// Devuelve los contadores atómicos globales de operaciones de lectura y escritura.
+#[inline(always)]
+pub fn global_io_counters() -> (u64, u64) {
+    (
+        IO_READ_OPS.load(Ordering::Relaxed),
+        IO_WRITE_OPS.load(Ordering::Relaxed),
+    )
+}
 
 #[derive(Debug)]
 pub struct ArchivoHandle {
     pub path: String,
     pub mode: String,
-    pub lines: Vec<String>,
-    pub cursor: usize,
+    pub reader: Option<BufReader<File>>,
+    pub peeked_line: Option<String>,
     pub is_closed: bool,
     pub read_during_iteration: bool,
-    pub writer: Option<File>,
+    pub writer: Option<BufWriter<File>>,
+    pub reads_count: u64,
+    pub writes_count: u64,
 }
 
 impl ArchivoHandle {
     pub fn new(path: &str, mode: &str) -> Result<Self, YaguareteError> {
         let norm_mode = mode.to_lowercase();
-        let mut lines = Vec::new();
+        let mut reader = None;
+        let mut peeked_line = None;
         let mut writer = None;
 
         if norm_mode == "lectura" || norm_mode == "r" {
@@ -37,15 +79,9 @@ impl ArchivoHandle {
                 line: 0,
                 column: 0,
             })?;
-            let reader = BufReader::new(file);
-            for line_res in reader.lines() {
-                let l = line_res.map_err(|e| YaguareteError::Runtime {
-                    message: format!("Error al leer línea de '{}': {}", path, e),
-                    line: 0,
-                    column: 0,
-                })?;
-                lines.push(l.trim_end_matches(&['\r', '\n'][..]).to_string());
-            }
+            let mut buf_reader = BufReader::new(file);
+            peeked_line = Self::fetch_next_line(&mut buf_reader, path)?;
+            reader = Some(buf_reader);
         } else if norm_mode == "escritura" || norm_mode == "w" {
             let f = OpenOptions::new()
                 .write(true)
@@ -57,7 +93,7 @@ impl ArchivoHandle {
                     line: 0,
                     column: 0,
                 })?;
-            writer = Some(f);
+            writer = Some(BufWriter::new(f));
         } else if norm_mode == "anexo" || norm_mode == "a" {
             let f = OpenOptions::new()
                 .create(true)
@@ -68,7 +104,7 @@ impl ArchivoHandle {
                     line: 0,
                     column: 0,
                 })?;
-            writer = Some(f);
+            writer = Some(BufWriter::new(f));
         } else {
             return Err(YaguareteError::Runtime {
                 message: format!(
@@ -83,12 +119,33 @@ impl ArchivoHandle {
         Ok(Self {
             path: path.to_string(),
             mode: norm_mode,
-            lines,
-            cursor: 0,
+            reader,
+            peeked_line,
             is_closed: false,
             read_during_iteration: false,
             writer,
+            reads_count: 0,
+            writes_count: 0,
         })
+    }
+
+    fn fetch_next_line(
+        reader: &mut BufReader<File>,
+        path: &str,
+    ) -> Result<Option<String>, YaguareteError> {
+        let mut buf = String::new();
+        let bytes = reader.read_line(&mut buf).map_err(|e| YaguareteError::Runtime {
+            message: format!("Error al leer línea de '{}': {}", path, e),
+            line: 0,
+            column: 0,
+        })?;
+        if bytes == 0 {
+            return Ok(None);
+        }
+        while buf.ends_with('\n') || buf.ends_with('\r') {
+            buf.pop();
+        }
+        Ok(Some(buf))
     }
 
     pub fn is_eof(&self) -> bool {
@@ -96,7 +153,7 @@ impl ArchivoHandle {
             return true;
         }
         if self.mode == "lectura" || self.mode == "r" {
-            return self.cursor >= self.lines.len();
+            return self.peeked_line.is_none();
         }
         true
     }
@@ -118,12 +175,18 @@ impl ArchivoHandle {
         }
 
         self.read_during_iteration = true;
-        if self.cursor >= self.lines.len() {
+        let Some(line) = self.peeked_line.take() else {
             return Ok(Value::Cadena(String::new()));
+        };
+
+        self.reads_count += 1;
+        record_io_read();
+
+        if let Some(ref mut reader) = self.reader {
+            self.peeked_line = Self::fetch_next_line(reader, &self.path)?;
         }
-        let line = &self.lines[self.cursor];
-        self.cursor += 1;
-        Ok(parse_auto_value(line))
+
+        Ok(parse_auto_value_owned(line))
     }
 
     pub fn write_line(&mut self, content: &Value) -> Result<(), YaguareteError> {
@@ -140,11 +203,8 @@ impl ArchivoHandle {
                 line: 0,
                 column: 0,
             })?;
-            w.flush().map_err(|e| YaguareteError::Runtime {
-                message: format!("Error al descargar buffer de archivo: {}", e),
-                line: 0,
-                column: 0,
-            })?;
+            self.writes_count += 1;
+            record_io_write();
             Ok(())
         } else {
             Err(YaguareteError::Runtime {
@@ -160,34 +220,52 @@ impl ArchivoHandle {
             if let Some(ref mut w) = self.writer {
                 let _ = w.flush();
             }
+            self.writer = None;
+            self.reader = None;
+            self.peeked_line = None;
             self.is_closed = true;
         }
     }
 
     pub fn notify_loop_step(&mut self) {
         if self.mode == "lectura" || self.mode == "r" {
-            if !self.read_during_iteration && self.cursor < self.lines.len() {
-                self.cursor += 1;
+            if !self.read_during_iteration && self.peeked_line.is_some() {
+                self.peeked_line = None;
+                self.reads_count += 1;
+                record_io_read();
+                if let Some(ref mut reader) = self.reader {
+                    if let Ok(next) = Self::fetch_next_line(reader, &self.path) {
+                        self.peeked_line = next;
+                    }
+                }
             }
             self.read_during_iteration = false;
         }
     }
 }
 
-pub fn parse_auto_value(text: &str) -> Value {
+impl Drop for ArchivoHandle {
+    fn drop(&mut self) {
+        self.close();
+    }
+}
+
+fn parse_auto_value_owned(text: String) -> Value {
     let stripped = text.trim();
     if stripped.is_empty() {
-        return Value::Cadena(text.to_string());
+        return Value::Cadena(text);
     }
 
-    let upper = stripped.to_uppercase();
-    if upper == "VERDADERO" || upper == "TRUE" {
+    if stripped.eq_ignore_ascii_case("VERDADERO") || stripped.eq_ignore_ascii_case("TRUE") {
         return Value::Booleano(true);
     }
-    if upper == "FALSO" || upper == "FALSE" {
+    if stripped.eq_ignore_ascii_case("FALSO") || stripped.eq_ignore_ascii_case("FALSE") {
         return Value::Booleano(false);
     }
-    if upper == "NULO" || upper == "NULL" || upper == "NONE" {
+    if stripped.eq_ignore_ascii_case("NULO")
+        || stripped.eq_ignore_ascii_case("NULL")
+        || stripped.eq_ignore_ascii_case("NONE")
+    {
         return Value::Nulo;
     }
 
@@ -201,13 +279,17 @@ pub fn parse_auto_value(text: &str) -> Value {
         }
     }
 
-    Value::Cadena(text.to_string())
+    Value::Cadena(text)
+}
+
+pub fn parse_auto_value(text: &str) -> Value {
+    parse_auto_value_owned(text.to_string())
 }
 
 #[derive(Debug, Clone)]
 pub struct StructInstance {
     pub struct_name: String,
-    pub fields: HashMap<String, Value>,
+    pub fields: FxHashMap<String, Value>,
     pub field_order: Vec<String>,
 }
 

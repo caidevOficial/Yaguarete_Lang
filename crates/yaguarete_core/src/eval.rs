@@ -2,7 +2,6 @@
 use crate::error::YaguareteError;
 use crate::value::Value;
 use rustc_hash::FxHashMap;
-use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -492,7 +491,7 @@ impl Interpreter {
 
     fn instantiate_struct(&self, name: &str, _parents: &mut std::collections::HashSet<String>) -> Value {
         if let Some(def) = self.struct_defs.get(&name.to_uppercase()) {
-            let mut fields = HashMap::new();
+            let mut fields = FxHashMap::with_capacity_and_hasher(def.fields.len(), Default::default());
             for (f_name, _) in &def.fields {
                 fields.insert(f_name.clone(), Value::Nulo);
             }

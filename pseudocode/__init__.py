@@ -19,7 +19,7 @@
 Paquete oficial del Lenguaje de Programación YAGUARETÉ.
 """
 
-__version__ = "0.2.1"
+__version__ = "0.3.0"
 __author__ = "Facu Falcone <a.facundo.falcone@gmail.com>"
 
 import sys

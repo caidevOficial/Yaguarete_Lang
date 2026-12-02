@@ -125,7 +125,7 @@ fn run_cli_with_timeout(args: &[&str], timeout: Duration) -> CliResult {
 
 #[test]
 fn test_adv_rapid_repeated_execution_colas_vm() {
-    let script = repo_root().join("colas.yaguarete");
+    let script = repo_root().join("ejemplos_codigo").join("colas.yaguarete");
     assert!(script.exists(), "colas.yaguarete must exist");
 
     for i in 1..=50 {
@@ -142,7 +142,7 @@ fn test_adv_rapid_repeated_execution_colas_vm() {
 
 #[test]
 fn test_adv_rapid_repeated_execution_colas_ast() {
-    let script = repo_root().join("colas.yaguarete");
+    let script = repo_root().join("ejemplos_codigo").join("colas.yaguarete");
     assert!(script.exists(), "colas.yaguarete must exist");
 
     for i in 1..=50 {
@@ -159,7 +159,7 @@ fn test_adv_rapid_repeated_execution_colas_ast() {
 
 #[test]
 fn test_adv_rapid_repeated_execution_semaforo_vm() {
-    let script = repo_root().join("semaforo.yaguarete");
+    let script = repo_root().join("ejemplos_codigo").join("semaforo.yaguarete");
     assert!(script.exists(), "semaforo.yaguarete must exist");
 
     for i in 1..=50 {
@@ -170,13 +170,13 @@ fn test_adv_rapid_repeated_execution_semaforo_vm() {
         assert!(!res.timed_out, "semaforo.yaguarete timed out on VM at iteration {}", i);
         assert!(res.success, "semaforo.yaguarete failed on VM at iteration {}: {}", i, res.stderr);
         assert_eq!(res.exit_code, Some(0));
-        assert!(res.stdout.contains("Auto agregado: AUTO{numero_auto: 3, proximo_auto: NULO}"));
+        assert!(res.stdout.contains("Avenida 2 | Semaforo: rojo | Autos: 3"));
     }
 }
 
 #[test]
 fn test_adv_rapid_repeated_execution_semaforo_ast() {
-    let script = repo_root().join("semaforo.yaguarete");
+    let script = repo_root().join("ejemplos_codigo").join("semaforo.yaguarete");
     assert!(script.exists(), "semaforo.yaguarete must exist");
 
     for i in 1..=50 {
@@ -187,7 +187,7 @@ fn test_adv_rapid_repeated_execution_semaforo_ast() {
         assert!(!res.timed_out, "semaforo.yaguarete timed out on AST at iteration {}", i);
         assert!(res.success, "semaforo.yaguarete failed on AST at iteration {}: {}", i, res.stderr);
         assert_eq!(res.exit_code, Some(0));
-        assert!(res.stdout.contains("Auto agregado: AUTO{numero_auto: 3, proximo_auto: NULO}"));
+        assert!(res.stdout.contains("Avenida 2 | Semaforo: rojo | Autos: 3"));
     }
 }
 
@@ -197,8 +197,8 @@ fn test_adv_rapid_repeated_execution_semaforo_ast() {
 
 #[test]
 fn test_adv_concurrent_execution_dual_engine() {
-    let colas_path = Arc::new(repo_root().join("colas.yaguarete").to_str().unwrap().to_string());
-    let semaforo_path = Arc::new(repo_root().join("semaforo.yaguarete").to_str().unwrap().to_string());
+    let colas_path = Arc::new(repo_root().join("ejemplos_codigo").join("colas.yaguarete").to_str().unwrap().to_string());
+    let semaforo_path = Arc::new(repo_root().join("ejemplos_codigo").join("semaforo.yaguarete").to_str().unwrap().to_string());
 
     let mut handles = Vec::new();
 

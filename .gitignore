@@ -29,3 +29,6 @@ target/
 
 # Backup folders
 backup_*/
+
+# Presentations (local only)
+*.pptx

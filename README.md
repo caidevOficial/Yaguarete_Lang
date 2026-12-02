@@ -10,10 +10,10 @@
 
 <p align="center">
   <a href="#-autoría-y-créditos"><img src="https://img.shields.io/badge/Autor-%3CFacu%20Falcone%3E-0f172a?style=for-the-badge" alt="Autor" /></a>
-  <img src="https://img.shields.io/badge/Versi%C3%B3n-0.2.1-0066ff?style=for-the-badge" alt="Versión" />
+  <img src="https://img.shields.io/badge/Versi%C3%B3n-0.3.0-0066ff?style=for-the-badge" alt="Versión" />
   <img src="https://img.shields.io/badge/Extensi%C3%B3n-.yaguarete-38bdf8?style=for-the-badge" alt="Extensión .yaguarete" />
   <img src="https://img.shields.io/badge/VS_Code-Extensi%C3%B3n_Oficial-1e3a8a?style=for-the-badge&logo=visualstudiocode&logoColor=white" alt="VS Code Extension" />
-  <img src="https://img.shields.io/badge/Tests-366%20passing-22c55e?style=for-the-badge" alt="Tests" />
+  <img src="https://img.shields.io/badge/Tests-379%20passing-22c55e?style=for-the-badge" alt="Tests" />
   <img src="https://img.shields.io/badge/Licencia-GPL--3.0-2563eb?style=for-the-badge" alt="Licencia GPL-3.0" />
 </p>
 
@@ -110,10 +110,10 @@ YAGUARETÉ ofrece paquetes oficiales nativos y universales para entornos Linux:
 Recomendado para **Ubuntu, Debian, Linux Mint, Pop!_OS, Kali Linux** y derivados:
 ```bash
 # Instalación con apt (resuelve dependencias automáticamente)
-sudo apt install ./yaguarete_0.2.1_amd64.deb
+sudo apt install ./yaguarete_0.3.0_amd64.deb
 
 # O mediante dpkg:
-# sudo dpkg -i yaguarete_0.2.1_amd64.deb
+# sudo dpkg -i yaguarete_0.3.0_amd64.deb
 ```
 Este paquete instala el binario en `/usr/bin/yaguarete`, registra la asociación MIME del archivo `.yaguarete`, el icono del lenguaje y la entrada de escritorio para aplicaciones del sistema.
 
@@ -121,8 +121,8 @@ Este paquete instala el binario en `/usr/bin/yaguarete`, registra la asociación
 Compatible con cualquier distribución (Arch Linux, Fedora, openSUSE, Gentoo, Alpine, etc.):
 ```bash
 # Descomprimir el paquete
-tar -xzf yaguarete-0.2.1-linux-x86_64.tar.gz
-cd yaguarete-0.2.1-linux-x86_64
+tar -xzf yaguarete-0.3.0-linux-x86_64.tar.gz
+cd yaguarete-0.3.0-linux-x86_64
 
 # Instalación para el usuario actual (~/.local/bin):
 chmod +x install.sh
@@ -306,7 +306,7 @@ yaguarete tokens mi_algoritmo.yaguarete
 
 ## 🎨 Extensión Oficial para Visual Studio Code
 
-El repositorio incluye la extensión oficial empaquetada en `extension-vscode/` (disponible como paquete `yaguarete-language-support-0.2.1.vsix`):
+El repositorio incluye la extensión oficial empaquetada en `extension-vscode/` (disponible como paquete `yaguarete-language-support-0.3.0.vsix`):
 
 <p align="center">
   <img src="yaguarete_icon.png" width="80" alt="VS Code Extension" />
@@ -330,7 +330,7 @@ El repositorio incluye la extensión oficial empaquetada en `extension-vscode/` 
 
 #### Instalación Manual de la Extensión:
 ```bash
-code --install-extension extension-vscode/yaguarete-language-support-0.2.1.vsix --force
+code --install-extension extension-vscode/yaguarete-language-support-0.3.0.vsix --force
 ```
 
 ---
@@ -876,6 +876,18 @@ FIN
 
 > [!NOTE]
 > Gracias a la división entera (`//`) y al módulo (`%`), un índice lineal `p` se traduce a coordenadas de matriz con `matriz[p // columnas][p % columnas]`, por lo que no hace falta anidar bucles para aplanar y reconstruir. Para ordenar de mayor a menor, cambia la comparación a `elementos[j] > elementos[indice_minimo]`.
+
+---
+
+## 🌱 Green Software y Modo Eco
+
+YAGUARETÉ incluye el modo educativo `--eco`, que muestra al terminar un programa un semáforo ecológico (🟢/🟡/🟠), los pasos de la máquina virtual y una estimación didáctica de energía y CO₂:
+
+```bash
+yaguarete run sort.yaguarete --eco
+```
+
+En el REPL, el comando `:eco` activa o desactiva el reporte por evaluación. Más detalles, mejoras internas y variables de entorno en [docs/GREEN_SOFTWARE.md](docs/GREEN_SOFTWARE.md).
 
 ---
 

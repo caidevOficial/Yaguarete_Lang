@@ -3,12 +3,13 @@ use yaguarete_core::{is_input_complete, Interpreter};
 
 pub fn run_repl() {
     println!("\x1b[38;2;244;114;182mConsola Interactiva REPL. Escribe expresiones o código de pseudocódigo.\x1b[0m");
-    println!("Comandos especiales: \x1b[33m:ayuda\x1b[0m, \x1b[33m:variables\x1b[0m, \x1b[33m:limpiar\x1b[0m, \x1b[33m:salir\x1b[0m\n");
+    println!("Comandos especiales: \x1b[33m:ayuda\x1b[0m, \x1b[33m:variables\x1b[0m, \x1b[33m:limpiar\x1b[0m, \x1b[33m:eco\x1b[0m, \x1b[33m:salir\x1b[0m\n");
 
     let mut interpreter = Interpreter::new();
     let stdin = io::stdin();
     let mut stdin_lock = stdin.lock();
     let mut buffer = String::new();
+    let mut eco_mode = false;
 
     loop {
         if buffer.is_empty() {
@@ -39,6 +40,15 @@ pub fn run_repl() {
                             print_help();
                             continue;
                         }
+                        ":eco" => {
+                            eco_mode = !eco_mode;
+                            if eco_mode {
+                                println!("\x1b[32m[ECO] Modo Eco ACTIVADO: verás tiempo y energía estimada tras cada evaluación.\x1b[0m");
+                            } else {
+                                println!("\x1b[33m[ECO] Modo Eco DESACTIVADO.\x1b[0m");
+                            }
+                            continue;
+                        }
                         ":variables" | ":vars" => {
                             print_variables(&interpreter);
                             continue;
@@ -62,7 +72,10 @@ pub fn run_repl() {
                 buffer.push_str(&line);
 
                 if is_input_complete(&buffer) {
-                    match interpreter.eval_repl_input(&buffer) {
+                    let start = std::time::Instant::now();
+                    let result = interpreter.eval_repl_input(&buffer);
+                    let elapsed = start.elapsed().as_secs_f64();
+                    match result {
                         Ok(Some(val)) => {
                             println!("\x1b[36m=> {}\x1b[0m", val.to_canonical_string());
                         }
@@ -70,6 +83,9 @@ pub fn run_repl() {
                         Err(err) => {
                             eprintln!("\x1b[31m{}\x1b[0m", err);
                         }
+                    }
+                    if eco_mode {
+                        print_eco_line(elapsed, interpreter.get_variables().len());
                     }
                     buffer.clear();
                 }
@@ -79,6 +95,28 @@ pub fn run_repl() {
                 break;
             }
         }
+    }
+}
+
+fn print_eco_line(elapsed_secs: f64, vars: usize) {
+    let grid: f64 = std::env::var("YAGUARETE_GRID_INTENSITY")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(475.0);
+    let energy_mj = elapsed_secs * 15_000.0;
+    let ug_co2 = energy_mj / 1000.0 / 3_600_000.0 * grid * 1_000_000.0;
+    let no_color = std::env::var("NO_COLOR").is_ok() || std::env::var("YAGUARETE_NO_COLOR").is_ok();
+    let line = format!(
+        "[ECO] {:.3} ms | ~{:.2} mJ | ~{:.4} µg CO2eq | variables activas: {}",
+        elapsed_secs * 1000.0,
+        energy_mj,
+        ug_co2,
+        vars
+    );
+    if no_color {
+        println!("{}", line);
+    } else {
+        println!("\x1b[38;2;52;211;153m{}\x1b[0m", line);
     }
 }
 
@@ -160,6 +198,7 @@ fn print_help() {
     println!("  \x1b[33m:ayuda\x1b[0m, \x1b[33m:help\x1b[0m        Muestra esta guía de ayuda y atajos");
     println!("  \x1b[33m:variables\x1b[0m, \x1b[33m:vars\x1b[0m    Muestra la tabla de variables activas en memoria");
     println!("  \x1b[33m:limpiar\x1b[0m, \x1b[33m:clear\x1b[0m     Reinicia el estado del intérprete y borra las variables");
+    println!("  \x1b[33m:eco\x1b[0m                  Activa/desactiva el modo Eco (tiempo y energía estimada por evaluación)");
     println!("  \x1b[33m:cancel\x1b[0m, \x1b[33m:c\x1b[0m         Cancela la entrada multilínea en curso");
     println!("  \x1b[33m:salir\x1b[0m, \x1b[33m:exit\x1b[0m, \x1b[33m:q\x1b[0m    Cierra la sesión del REPL\n");
     println!("\x1b[1;38;2;217;70;239mEjemplos rápidos:\x1b[0m");

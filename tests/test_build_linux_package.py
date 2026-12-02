@@ -49,7 +49,7 @@ class TestBuildLinuxPackage(unittest.TestCase):
         self.assertEqual(res_ver.returncode, 0, f"res_ver falló con código {res_ver.returncode}: {res_ver.stderr}")
         self.assertIn("YAGUARETÉ (v", res_ver.stdout)
 
-        ejemplo_path = os.path.join(REPO_ROOT, "ejemplo.yaguarete")
+        ejemplo_path = os.path.join(REPO_ROOT, "ejemplos_codigo", "ejemplo.yaguarete")
         if os.path.exists(ejemplo_path):
             res_run = subprocess.run([sys.executable, target_bin, "run", ejemplo_path], capture_output=True, text=True, env=test_env)
             self.assertEqual(res_run.returncode, 0, f"res_run falló con código {res_run.returncode}: stdout={res_run.stdout}, stderr={res_run.stderr}")

@@ -9,6 +9,27 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/
 
 ---
 
+## [0.3.0] - 2026-12-02
+
+### 🌱 Agregado (Green Software & Modo Educativo)
+- **Modo Educativo `--eco` en CLI (`yaguarete run <archivo> --eco`)**: Nuevo perfilador didáctico con semáforo ecológico (🟢 Óptimo / 🟡 Moderado / 🟠 Intensivo), conteo real de instrucciones de la VM (`opcodes`), memoria pico de pila, operaciones de disco, estimación educativa de energía (`mJ`) y huella de carbono (`µg CO₂eq`) alineada a la metodología SCI de la *Green Software Foundation* (configurable vía `YAGUARETE_GRID_INTENSITY`), además de consejos automáticos (*Eco-Tips*).
+- **Comando `:eco` en el REPL (`yaguarete repl`)**: Permite activar o desactivar métricas de tiempo, energía estimada y variables activas tras cada evaluación interactiva.
+- **Modo Sin Conexión (`YAGUARETE_ECO_OFFLINE=1`)**: Desactiva cualquier consulta de red de actualizaciones para aulas sin internet o notebooks en ahorro de batería.
+- **Guía de Green Software**: Nueva documentación oficial en `docs/GREEN_SOFTWARE.md` para docentes y estudiantes.
+
+### ⚡ Optimizado (Rendimiento, Memoria, Red, Editor y CI/CD)
+- **Streaming O(1) y Escritura con Buffer en `ArchivoHandle` (`yaguarete_core`)**: Lectura perezosa línea a línea mediante `BufReader` (evitando cargar archivos completos en RAM) y escritura amortizada con `BufWriter` descargando al cerrar o liberar el recurso.
+- **Motor VM y Estructuras (`yaguarete_core`)**: Eliminación del clonado de `Rc<Chunk>` por instrucción en el bucle principal, migración de `StructInstance` a `FxHashMap` y ejecución rápida `run_file_vm_fast` sin duplicar la salida estándar en memoria.
+- **Actualizador con Caché de 12 Horas y HTTP `ETag` / `304`**: Corrección del bug de caché cuando el usuario ya está actualizado (0 conexiones HTTPS/TLS ni escrituras a disco durante 12 h) y soporte de peticiones condicionales `If-None-Match` tanto en Rust (`updater.rs`) como en Python (`pseudocode/updater.py`).
+- **Extensión de VS Code y Activos Gráficos**: Cacheo del ejecutable resuelto, invocación directa sin procesos `cmd.exe` intermedios (`shell: false`), cancelación de `lsp-check` obsoletos, reducción del ícono `yaguarete-file.svg` en un 99 % (886 KB → 8.4 KB) y compresión PNG 100 % sin pérdida (~1.04 MB ahorrados en total).
+- **Green CI/CD en GitHub Actions**: Separación en `ci.yml` ligero (`paths-ignore`, `concurrency`, `Swatinem/rust-cache@v2`, *fail-fast* en Linux) y `release.yml` exclusivo para tags `v*` (~82 % de ahorro estimado en minutos de VM).
+
+### 🛠️ Organizado y Corregido
+- **Carpeta `ejemplos_codigo/`**: Reubicación de los ejemplos `.yaguarete` a `ejemplos_codigo/` con actualización de rutas en todas las suites de pruebas Rust y Python.
+- **Corrección en `ejemplos_codigo/semaforo.yaguarete`**: Guardas defensivas en `desencolar_calle` para listas vacías o de un único elemento; **379 / 379 pruebas** aprobadas en Rust y Python.
+
+---
+
 ## [0.2.1] - 2026-11-13
 
 ### 🛠️ Modificado
